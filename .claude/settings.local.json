@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p used-car-price-prediction/backend/app used-car-price-prediction/backend/models used-car-price-prediction/backend/notebooks used-car-price-prediction/frontend/public used-car-price-prediction/frontend/src/assets used-car-price-prediction/frontend/src/components used-car-price-prediction/frontend/src/context used-car-price-prediction/frontend/src/services)"
+    ],
+    "additionalDirectories": [
+      "/Users/mrtien/Documents/DAML1/used-car-price-prediction/backend"
+    ]
+  }
+}
