@@ -1,0 +1,25 @@
+version: '3.8'
+
+services:
+  # --- CẤU HÌNH CHO BACKEND ---
+  backend:
+    build: ./backend        # Chỉ đường dẫn đến thư mục chứa Dockerfile của backend
+    container_name: car_price_backend
+    ports:
+      - "8000:8000"         # Máy thật truy cập qua cổng 8000
+    volumes:
+      - ./backend:/app      # Đồng bộ code: sửa code ở máy thật, container tự nhận dữ liệu mới
+    environment:
+      - WATCHFILES_FORCE_POLLING=true # Giúp FastAPI tự động reload mượt mà trong Docker
+
+  # --- CẤU HÌNH CHO FRONTEND ---
+  frontend:
+    build: ./frontend       # Chỉ đường dẫn đến thư mục chứa Dockerfile của frontend
+    container_name: car_price_frontend
+    ports:
+      - "5173:5173"         # Máy thật truy cập qua cổng 5173 để xem giao diện web
+    volumes:
+      - ./frontend:/app     # Đồng bộ code frontend
+      - /app/node_modules   # Giữ lại node_modules trong container để tránh bị đè bởi máy thật
+    depends_on:
+      - backend             # Đảm bảo backend khởi động trước frontend

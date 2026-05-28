@@ -6,6 +6,7 @@ import PredictResult from "./PredictResult";
 const CarForm = () => {
   const { token, API_URL } = useAuth();
 
+
   const [cars, setCars] = useState([]);
   const [models, setModels] = useState([]);
   const [history, setHistory] = useState([]);
