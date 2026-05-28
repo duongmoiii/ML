@@ -8,11 +8,11 @@ const PredictResult = ({ result }) => {
       </p>
 
       <h2 className="text-4xl font-extrabold text-green-800">
-        {result.predicted_price.toLocaleString("vi-VN")} Lakhs
+        {result.predicted_price.toLocaleString("vi-VN")} Triệu VNĐ
       </h2>
 
       <p className="mt-3 text-sm text-green-700">
-        Kết quả được suy ra từ mô hình học máy đã huấn luyện.
+        Model sử dụng: <b>{result.model_name}</b>
       </p>
     </div>
   );

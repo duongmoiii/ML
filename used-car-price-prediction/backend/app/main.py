@@ -1,14 +1,15 @@
 from pathlib import Path
-
 import sys
+
 import joblib
-import numpy as np
 import pandas as pd
-from app.custom_transformers import DataFrameSelector
+
+from sklearn.base import BaseEstimator, TransformerMixin
+
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sklearn.base import BaseEstimator, TransformerMixin
+
 from app.database import Base, engine, get_db
 from app import models, schemas
 from app.auth import (
@@ -46,7 +47,7 @@ app.add_middleware(
 
 class DataFrameSelector(BaseEstimator, TransformerMixin):
     """
-    Class này phải giống class trong notebook lúc train model.
+    Class custom phải giống class lúc train model.
     """
 
     def __init__(self, attribute_names):
@@ -62,27 +63,76 @@ class DataFrameSelector(BaseEstimator, TransformerMixin):
 sys.modules["__main__"].DataFrameSelector = DataFrameSelector
 # Đường dẫn model pipeline
 BASE_DIR = Path(__file__).resolve().parent.parent
-MODEL_PATH = BASE_DIR / "models" / "car_price_pipeline.pkl"
+DATA_PATH = BASE_DIR / "data" / "Car_dataset.csv"
 
-print("BASE_DIR:", BASE_DIR)
-print("MODEL_PATH:", MODEL_PATH)
-print("MODEL EXISTS:", MODEL_PATH.exists())
+MODEL_FILES = {
+    "RandomForest": "top_1_RandomForestRegressor_StandardScaler.pkl",
+    "DecisionTree": "top_2_DecisionTreeRegressor_MinMaxScaler.pkl",
+    "KNeighbors": "top_3_KNeighborsRegressor_RobustScaler.pkl",
+}
 
-try:
-    pipeline = joblib.load(MODEL_PATH)
-    print("Load model thành công")
-except Exception as e:
-    pipeline = None
-    print("Lỗi khi load model:", repr(e))
+loaded_models = {}
 
-# Load model một lần khi server khởi động
-try:
-    pipeline = joblib.load(MODEL_PATH)
-except Exception as e:
-    pipeline = None
-    print(f"Lỗi khi load model: {e}")
+for model_display_name, filename in MODEL_FILES.items():
+    model_path = BASE_DIR / "models" / filename
 
+    try:
+        loaded_models[model_display_name] = joblib.load(model_path)
+        print(f"Load model thành công: {model_display_name}")
+    except Exception as e:
+        print(f"Lỗi khi load model {model_display_name}:", repr(e))
 
+@app.get("/models")
+def get_models():
+    """
+    Trả về danh sách model đang load được.
+    """
+
+    return {
+        "models": list(loaded_models.keys())
+    }
+
+DATA_PATH = BASE_DIR / "data" / "Car_dataset.csv"
+@app.get("/cars")
+def get_cars():
+    """
+    Trả về danh sách xe từ Car_dataset.csv.
+    """
+
+    try:
+        df = pd.read_csv(DATA_PATH)
+
+        cars = []
+
+        for car_name, group in df.groupby("Car_Name"):
+            present_price = round(float(group["Present_Price"].mean()), 2)
+
+            fuel_types = sorted(group["Fuel_Type"].dropna().unique().tolist())
+            transmissions = sorted(group["Transmission"].dropna().unique().tolist())
+            seller_types = sorted(group["Seller_Type"].dropna().unique().tolist())
+            owners = sorted(group["Owner"].dropna().unique().tolist())
+
+            cars.append({
+                "Car_Name": car_name,
+                "Present_Price": present_price,
+                "Fuel_Types": fuel_types,
+                "Transmissions": transmissions,
+                "Seller_Types": seller_types,
+                "Owners": owners
+            })
+
+        cars = sorted(cars, key=lambda x: x["Car_Name"])
+
+        return {
+            "cars": cars
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Không thể đọc file Car_dataset.csv: {str(e)}"
+        )
+        
 @app.get("/")
 def root():
     return {
@@ -159,19 +209,25 @@ def login(
 @app.post("/predict", response_model=schemas.PredictResponse)
 def predict_price(
     car_data: schemas.CarInput,
+    db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    if pipeline is None:
+    """
+    Dự đoán giá xe bằng model người dùng chọn.
+    Sau khi dự đoán xong, lưu vào lịch sử.
+    """
+
+    if car_data.model_name not in loaded_models:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Không thể load model. Kiểm tra file car_price_pipeline.pkl"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Model không hợp lệ hoặc chưa được load"
         )
 
+    selected_model = loaded_models[car_data.model_name]
+
     try:
-        # Tạo car_age giống notebook
         car_age = 2026 - car_data.Year
 
-        # Tạo age_groups giống notebook
         if car_age <= 3:
             age_groups = "New"
         elif car_age <= 8:
@@ -179,7 +235,6 @@ def predict_price(
         else:
             age_groups = "Old"
 
-        # Tạo mileage_groups giống notebook
         if car_data.Kms_Driven <= 15000:
             mileage_groups = "Low"
         elif car_data.Kms_Driven <= 50000:
@@ -187,7 +242,6 @@ def predict_price(
         else:
             mileage_groups = "High"
 
-        # Tạo car_segment giống notebook
         if car_data.Fuel_Type == "Diesel" and car_data.Transmission == "Automatic":
             car_segment = "Premium Diesel"
         elif car_data.Transmission == "Automatic":
@@ -195,7 +249,6 @@ def predict_price(
         else:
             car_segment = "Normal Manual"
 
-        # DataFrame phải có đúng các cột mà model đã train
         input_df = pd.DataFrame([{
             "Present_Price": float(car_data.Present_Price),
             "Kms_Driven": int(car_data.Kms_Driven),
@@ -209,18 +262,33 @@ def predict_price(
             "car_segment": str(car_segment)
         }])
 
-        print("INPUT_DF:")
+        print("MODEL ĐANG CHẠY:", car_data.model_name)
         print(input_df)
-        print("DTYPES:")
-        print(input_df.dtypes)
 
-        raw_prediction = pipeline.predict(input_df)
+        raw_prediction = selected_model.predict(input_df)
 
-        # Notebook train trực tiếp Selling_Price, không phải log10
         predicted_price = round(float(raw_prediction[0]), 2)
 
+        history = models.PredictionHistory(
+            user_id=current_user.id,
+            car_name=car_data.Car_Name,
+            model_name=car_data.model_name,
+            present_price=car_data.Present_Price,
+            year=car_data.Year,
+            kms_driven=car_data.Kms_Driven,
+            fuel_type=car_data.Fuel_Type,
+            transmission=car_data.Transmission,
+            seller_type=car_data.Seller_Type,
+            owner=car_data.Owner,
+            predicted_price=predicted_price
+        )
+
+        db.add(history)
+        db.commit()
+
         return {
-            "predicted_price": predicted_price
+            "predicted_price": predicted_price,
+            "model_name": car_data.model_name
         }
 
     except Exception as e:
@@ -230,6 +298,25 @@ def predict_price(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Lỗi khi dự đoán: {str(e)}"
         )
+        
+@app.get("/prediction-history", response_model=list[schemas.PredictionHistoryResponse])
+def get_prediction_history(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """
+    Lấy lịch sử dự đoán của user đang đăng nhập.
+    """
+
+    histories = (
+        db.query(models.PredictionHistory)
+        .filter(models.PredictionHistory.user_id == current_user.id)
+        .order_by(models.PredictionHistory.created_at.desc())
+        .limit(20)
+        .all()
+    )
+
+    return histories        
 
 
 @app.get("/me", response_model=schemas.UserResponse)
